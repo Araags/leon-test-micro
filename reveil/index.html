@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test de charge du mot de réveil</title>
+<style>
+:root{--fond:#0B1220;--panneau:#152033;--trait:#24344F;--texte:#E8EEF7;--doux:#9FB0C8;--accent:#67E8F9;--vert:#4ADE80;--ambre:#F5B971;--rouge:#FCA5A5;color-scheme:dark}
+html,body{height:100%;margin:0;background:var(--fond);color:var(--texte);font-family:system-ui,Roboto,sans-serif}
+main{box-sizing:border-box;height:100%;padding:24px 32px;display:flex;flex-direction:column;gap:14px}
+h1{margin:0;font-size:32px}
+.ligne{display:flex;gap:14px;align-items:stretch;flex-wrap:wrap}
+#go{height:76px;padding:0 32px;border-radius:38px;border:3px solid var(--accent);background:var(--panneau);color:var(--texte);font-size:26px;font-weight:600}
+.case{background:var(--panneau);border:2px solid var(--trait);border-radius:16px;padding:10px 18px;font-size:20px;color:var(--doux);display:flex;flex-direction:column;justify-content:center}
+.case b{font-size:32px;color:var(--texte);font-variant-numeric:tabular-nums}
+#jauge{height:30px;background:var(--panneau);border:2px solid var(--trait);border-radius:15px;overflow:hidden}
+#niveau{height:100%;width:0;background:var(--accent)}
+#verdict{font-size:26px;font-weight:600;min-height:34px}
+#journal{flex:1 1 0;min-height:0;overflow:auto;margin:0;background:#0F1B2E;border:2px solid var(--trait);border-radius:14px;padding:10px 14px;font-size:16px;line-height:1.4;color:var(--doux);white-space:pre-wrap}
+</style>
+</head>
+<body>
+<main>
+  <h1>Test de charge : écoute du mot « Alexa »</h1>
+  <div class="ligne">
+    <button id="go" type="button">Commencer le test</button>
+    <div class="case">Durée<b id="chrono">0:00</b></div>
+    <div class="case">Charge du processeur<b id="charge">–</b></div>
+    <div class="case">Calcul par bloc<b id="temps">–</b></div>
+    <div class="case">Retard<b id="retard">–</b></div>
+    <div class="case">« Alexa » entendu<b id="nb">0</b></div>
+  </div>
+  <div id="jauge"><div id="niveau"></div></div>
+  <div id="verdict">Appuie sur « Commencer », attends « Prêt », puis dis « Alexa » de temps en temps pendant 5 minutes.</div>
+  <pre id="journal"></pre>
+</main>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var P = new URLSearchParams(location.search);
+  var BASE = P.get('ort') || 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/';
+  var MOT = P.get('mot') || 'alexa_v0.1';
+  var DUREE = 300;
+  var w = null, t0 = 0, fin = false, ctx = null;
+  var somme = 0, n = 0, maxi = 0, retardMax = 0, detections = 0, dernier = 0, perdus = 0;
+  var sMin = 0, nMin = 0, maxMin = 0, scoreMin = 0, minute = 0;
+  function deux(x) { return (x < 10 ? '0' : '') + x; }
+  function log(m) { var d = new Date(), j = $('journal'); j.textContent = deux(d.getHours()) + ':' + deux(d.getMinutes()) + ':' + deux(d.getSeconds()) + '  ' + m + '\n' + j.textContent; }
+  function bip() { try { var o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 880; g.gain.value = 0.15; o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.15); } catch (e) {} }
+  log('Navigateur : ' + navigator.userAgent);
+  log('Cœurs du processeur : ' + (navigator.hardwareConcurrency || '?') + ', mémoire annoncée : ' + (navigator.deviceMemory || '?') + ' Go');
+
+  function recu(ev) {
+    var m = ev.data;
+    if (m.type === 'erreur') { log('ERREUR : ' + m.message); $('verdict').textContent = 'Erreur : ' + m.message; $('verdict').style.color = 'var(--rouge)'; return; }
+    if (m.type !== 'score') return;
+    somme += m.ms; n++; if (m.ms > maxi) maxi = m.ms; if (m.attente > retardMax) retardMax = m.attente;
+    sMin += m.ms; nMin++; if (m.ms > maxMin) maxMin = m.ms; if (m.score > scoreMin) scoreMin = m.score;
+    $('niveau').style.width = Math.round(m.score * 100) + '%';
+    if (n % 5 === 0) {
+      $('charge').textContent = Math.round(somme / n / 80 * 100) + ' %';
+      $('temps').textContent = Math.round(somme / n) + ' ms';
+      $('retard').textContent = (m.attente * 0.08).toFixed(1) + ' s';
+    }
+    if (m.score > 0.5 && Date.now() - dernier > 2000) { dernier = Date.now(); detections++; $('nb').textContent = detections; log('« Alexa » entendu (score ' + m.score.toFixed(2) + ')'); if (ctx) bip(); }
+    if (hors) hors(m);
+  }
+  var hors = null;
+
+  function demarrerMoteur() {
+    return new Promise(function (ok, ko) {
+      w = new Worker('worker.js');
+      w.onerror = function (e) { ko(new Error(e.message || 'fil de calcul')); };
+      w.onmessage = function (ev) {
+        if (ev.data.type === 'pret') { w.onmessage = recu; ok(ev.data); }
+        else if (ev.data.type === 'erreur') ko(new Error(ev.data.message));
+      };
+      w.postMessage({ type: 'init', base: BASE, mot: MOT });
+    });
+  }
+
+  /* Essai hors micro, pour vérifier le moteur sur un fichier son : ?wav=adresse */
+  if (P.get('wav')) {
+    demarrerMoteur().then(function () { return fetch(P.get('wav')); }).then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
+      var pcm = new Int16Array(buf.slice(44)), a = new Float32Array(pcm.length + 32000);
+      for (var i = 0; i < pcm.length; i++) a[16000 + i] = pcm[i];
+      var total = Math.floor(a.length / 1280), vus = 0, best = 0;
+      hors = function (m) { vus++; if (m.score > best) best = m.score; if (vus === total) { document.title = 'FINI ' + best.toFixed(3) + ' ' + Math.round(somme / n) + 'ms'; log('Fichier : score max ' + best.toFixed(3)); } };
+      for (var k = 0; k < total; k++) w.postMessage({ type: 'bloc', bloc: a.slice(k * 1280, k * 1280 + 1280) });
+    }).catch(function (e) { document.title = 'ERREUR ' + e.message; log('ERREUR : ' + e.message); });
+    return;
+  }
+
+  function tic() {
+    if (!t0 || fin) return;
+    var s = Math.floor((Date.now() - t0) / 1000);
+    $('chrono').textContent = Math.floor(s / 60) + ':' + deux(s % 60);
+    if (Math.floor(s / 60) > minute) {
+      minute = Math.floor(s / 60);
+      log('Minute ' + minute + ' : calcul moyen ' + (nMin ? Math.round(sMin / nMin) : '?') + ' ms, max ' + Math.round(maxMin) + ' ms, blocs ' + nMin + '/750, score max ' + scoreMin.toFixed(2) + ', retard max ' + (retardMax * 0.08).toFixed(1) + ' s');
+      sMin = 0; nMin = 0; maxMin = 0; scoreMin = 0;
+    }
+    if (s >= DUREE) {
+      fin = true;
+      var moy = n ? somme / n : 999, charge = Math.round(moy / 80 * 100), suivi = n / (DUREE * 12.5);
+      var ok = charge <= 50 && retardMax <= 12 && suivi > 0.9;
+      var moyen = !ok && charge <= 85 && suivi > 0.8;
+      $('verdict').textContent = ok ? 'Bon : la tablette suit sans peine (charge ' + charge + ' %).'
+        : moyen ? 'Juste : la tablette suit, mais avec peu de marge (charge ' + charge + ' %).'
+        : 'Insuffisant : la tablette ne suit pas (charge ' + charge + ' %).';
+      $('verdict').style.color = ok ? 'var(--vert)' : moyen ? 'var(--ambre)' : 'var(--rouge)';
+      log('Fin : charge ' + charge + ' %, calcul moyen ' + Math.round(moy) + ' ms, max ' + Math.round(maxi) + ' ms, retard max ' + (retardMax * 0.08).toFixed(1) + ' s, blocs traités ' + Math.round(suivi * 100) + ' %, « Alexa » entendu ' + detections + ' fois');
+    }
+  }
+
+  $('go').addEventListener('click', function () {
+    if (t0) return;
+    $('go').disabled = true; $('go').textContent = 'Chargement…';
+    var C = window.AudioContext || window.webkitAudioContext;
+    try { ctx = new C({ sampleRate: 16000 }); } catch (e) { ctx = new C(); }
+    try { ctx.resume(); } catch (e) {}
+    try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {}); } catch (e) {}
+    var debut = Date.now();
+    Promise.all([demarrerMoteur(), navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })]).then(function (r) {
+      log('Moteur chargé en ' + ((Date.now() - debut) / 1000).toFixed(1) + ' s. Fréquence du micro : ' + ctx.sampleRate + ' Hz');
+      var src = ctx.createMediaStreamSource(r[1]), sp = ctx.createScriptProcessor(2048, 1, 1), muet = ctx.createGain();
+      muet.gain.value = 0; src.connect(sp); sp.connect(muet); muet.connect(ctx.destination);
+      var pas = ctx.sampleRate / 16000, pos = 0, tampon = new Float32Array(1280), rempli = 0;
+      sp.onaudioprocess = function (e) {
+        if (fin) return;
+        var x = e.inputBuffer.getChannelData(0);
+        for (; pos < x.length; pos += pas) {
+          var i = Math.floor(pos), f = pos - i, v = x[i] + ((i + 1 < x.length ? x[i + 1] : x[i]) - x[i]) * f;
+          tampon[rempli++] = v * 32767;
+          if (rempli === 1280) { w.postMessage({ type: 'bloc', bloc: tampon }, [tampon.buffer]); tampon = new Float32Array(1280); rempli = 0; }
+        }
+        pos -= x.length;
+      };
+      t0 = Date.now(); $('go').textContent = 'Test en cours…';
+      $('verdict').textContent = 'Prêt. Dis « Alexa » de temps en temps. La tablette bipe quand elle l\'entend.';
+      bip(); setInterval(tic, 1000);
+    }).catch(function (e) {
+      log('ERREUR : ' + (e.name || '') + ' ' + (e.message || e));
+      $('verdict').textContent = 'Le test n\'a pas pu démarrer : ' + (e.message || e); $('verdict').style.color = 'var(--rouge)';
+      $('go').disabled = false; $('go').textContent = 'Réessayer';
+    });
+  });
+})();
+</script>
+</body>
+</html>
