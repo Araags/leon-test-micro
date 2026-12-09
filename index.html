@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test du micro de Léon</title>
+<style>
+:root{--fond:#0B1220;--panneau:#152033;--trait:#24344F;--texte:#E8EEF7;--doux:#9FB0C8;--accent:#67E8F9;--vert:#4ADE80;--rouge:#FCA5A5;color-scheme:dark}
+html,body{height:100%;margin:0;background:var(--fond);color:var(--texte);font-family:system-ui,Roboto,sans-serif}
+main{box-sizing:border-box;height:100%;padding:28px 36px;display:flex;flex-direction:column;gap:18px}
+h1{margin:0;font-size:34px}
+.ligne{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+#go{height:76px;padding:0 36px;border-radius:38px;border:3px solid var(--accent);background:var(--panneau);color:var(--texte);font-size:28px;font-weight:600}
+.case{background:var(--panneau);border:2px solid var(--trait);border-radius:18px;padding:14px 20px;font-size:24px}
+.case b{font-size:34px;font-variant-numeric:tabular-nums}
+#jauge{flex:1 1 300px;height:34px;background:var(--panneau);border:2px solid var(--trait);border-radius:17px;overflow:hidden}
+#niveau{height:100%;width:0;background:var(--accent);transition:width .1s}
+#verdict{font-size:28px;font-weight:600;min-height:36px}
+#journal{flex:1 1 0;min-height:0;overflow:auto;margin:0;background:#0F1B2E;border:2px solid var(--trait);border-radius:14px;padding:12px 16px;font-size:16px;line-height:1.4;color:var(--doux);white-space:pre-wrap}
+</style>
+</head>
+<body>
+<main>
+  <h1>Test du micro de Léon</h1>
+  <div class="ligne">
+    <button id="go" type="button">Commencer le test</button>
+    <div class="case">Durée <b id="chrono">0:00</b> / 10:00</div>
+    <div class="case">Micro <b id="etat">–</b></div>
+    <div id="jauge"><div id="niveau"></div></div>
+  </div>
+  <div id="verdict">Appuie une seule fois sur « Commencer », puis ne touche plus à rien. Parle de temps en temps.</div>
+  <pre id="journal"></pre>
+</main>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var t0 = 0, flux = null, ctx = null, analyse = null, verrou = null;
+  var dernierSon = 0, maxMinute = 0, minute = 0, finTest = false, echantillons = 0;
+  function deux(n) { return (n < 10 ? '0' : '') + n; }
+  function horo() { var d = new Date(); return deux(d.getHours()) + ':' + deux(d.getMinutes()) + ':' + deux(d.getSeconds()); }
+  function log(m) { var j = $('journal'); j.textContent = horo() + '  ' + m + '\n' + j.textContent; }
+
+  log('Navigateur : ' + navigator.userAgent);
+  log('Reconnaissance vocale du navigateur : ' + ((window.SpeechRecognition || window.webkitSpeechRecognition) ? 'présente' : 'absente'));
+  log('Accès micro : ' + ((navigator.mediaDevices && navigator.mediaDevices.getUserMedia) ? 'possible' : 'impossible (page non sécurisée ou navigateur trop ancien)'));
+
+  function bip() {
+    if (!ctx) return;
+    try {
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = 880; g.gain.value = 0.15; o.connect(g); g.connect(ctx.destination);
+      o.start(); o.stop(ctx.currentTime + 0.15);
+    } catch (e) { log('Bip impossible : ' + e.message); }
+  }
+  function garderEcran() {
+    try {
+      if (!navigator.wakeLock) { log('Maintien de l\'écran : non disponible dans ce navigateur'); return; }
+      navigator.wakeLock.request('screen').then(function (v) {
+        verrou = v; log('Écran maintenu allumé');
+        v.addEventListener('release', function () { log('Maintien de l\'écran relâché'); });
+      }).catch(function (e) { log('Maintien de l\'écran refusé : ' + e.name); });
+    } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', function () {
+    log(document.hidden ? 'Page cachée (écran éteint ou autre application)' : 'Page de nouveau visible');
+    if (!document.hidden && t0 && !verrou) garderEcran();
+  });
+
+  function boucle() {
+    if (!analyse || finTest) return;
+    var d = new Float32Array(analyse.fftSize);
+    analyse.getFloatTimeDomainData(d);
+    var s = 0; for (var i = 0; i < d.length; i++) s += d[i] * d[i];
+    var rms = Math.sqrt(s / d.length), pct = Math.min(100, Math.round(rms * 400));
+    echantillons++;
+    $('niveau').style.width = pct + '%';
+    if (pct > maxMinute) maxMinute = pct;
+    if (pct > 8) dernierSon = Date.now();
+    requestAnimationFrame(boucle);
+  }
+  function tic() {
+    if (!t0 || finTest) return;
+    var s = Math.floor((Date.now() - t0) / 1000);
+    $('chrono').textContent = Math.floor(s / 60) + ':' + deux(s % 60);
+    var piste = flux && flux.getAudioTracks()[0];
+    var vivant = piste && piste.readyState === 'live' && !piste.muted;
+    $('etat').textContent = vivant ? 'ouvert' : 'coupé';
+    $('etat').style.color = vivant ? 'var(--vert)' : 'var(--rouge)';
+    if (Math.floor(s / 60) > minute) {
+      minute = Math.floor(s / 60);
+      log('Minute ' + minute + ' : micro ' + (vivant ? 'ouvert' : 'COUPÉ') + ', niveau max ' + maxMinute + ' %, son ' + (ctx ? ctx.state : '?') + ', mesures ' + echantillons);
+      maxMinute = 0; echantillons = 0; bip();
+    }
+    if (s >= 600) {
+      finTest = true;
+      var ok = vivant && ctx && ctx.state === 'running' && Date.now() - dernierSon < 120000;
+      $('verdict').textContent = ok
+        ? 'Réussi : le micro est resté ouvert 10 minutes sans qu\'on touche l\'écran.'
+        : 'Échec : regarde le journal pour voir quand le micro s\'est coupé.';
+      $('verdict').style.color = ok ? 'var(--vert)' : 'var(--rouge)';
+      log('Fin du test : ' + (ok ? 'RÉUSSI' : 'ÉCHEC') + (Date.now() - dernierSon >= 120000 ? ' (aucun son entendu depuis 2 minutes : as-tu parlé ?)' : ''));
+      bip(); setTimeout(bip, 300);
+    }
+  }
+
+  $('go').addEventListener('click', function () {
+    if (t0) return;
+    $('go').disabled = true; $('go').textContent = 'Test en cours…';
+    var C = window.AudioContext || window.webkitAudioContext;
+    try { ctx = new C(); } catch (e) { log('Son impossible : ' + e.message); }
+    if (ctx) {
+      ctx.addEventListener('statechange', function () { log('Son : ' + ctx.state); });
+      try { ctx.resume(); } catch (e) {}
+    }
+    garderEcran();
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (f) {
+      flux = f; t0 = Date.now(); dernierSon = Date.now();
+      var piste = f.getAudioTracks()[0];
+      log('Micro ouvert : ' + (piste.label || 'micro'));
+      piste.addEventListener('ended', function () { log('MICRO FERMÉ par le système'); });
+      piste.addEventListener('mute', function () { log('Micro mis en sourdine par le système'); });
+      piste.addEventListener('unmute', function () { log('Micro de nouveau actif'); });
+      analyse = ctx.createAnalyser(); analyse.fftSize = 1024;
+      ctx.createMediaStreamSource(f).connect(analyse);
+      $('verdict').textContent = 'Test en cours. Ne touche plus l\'écran. Un bip toutes les minutes prouve que le son marche aussi.';
+      bip(); boucle(); setInterval(tic, 1000);
+    }).catch(function (e) {
+      log('Micro refusé : ' + e.name + ' ' + (e.message || ''));
+      $('verdict').textContent = 'Le micro a été refusé. Autorise-le dans les réglages du navigateur, puis recharge la page.';
+      $('verdict').style.color = 'var(--rouge)';
+      $('go').disabled = false; $('go').textContent = 'Réessayer';
+    });
+  });
+})();
+</script>
+</body>
+</html>
