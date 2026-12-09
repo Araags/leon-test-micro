@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test des oreilles et de la voix de Léon</title>
+<style>
+:root{--fond:#0B1220;--panneau:#152033;--trait:#24344F;--texte:#E8EEF7;--doux:#9FB0C8;--accent:#67E8F9;--vert:#4ADE80;--ambre:#F5B971;--rouge:#FCA5A5;color-scheme:dark}
+html,body{height:100%;margin:0;background:var(--fond);color:var(--texte);font-family:system-ui,Roboto,sans-serif}
+main{box-sizing:border-box;height:100%;padding:22px 30px;display:flex;flex-direction:column;gap:14px}
+h1{margin:0;font-size:30px}
+.ligne{display:flex;gap:14px;flex-wrap:wrap}
+button{height:72px;padding:0 26px;border-radius:36px;border:3px solid var(--accent);background:var(--panneau);color:var(--texte);font-size:22px;font-weight:600}
+button:disabled{opacity:.5}
+.etats{display:flex;gap:14px;flex-wrap:wrap}
+.etat{background:var(--panneau);border:2px solid var(--trait);border-radius:16px;padding:10px 18px;font-size:19px;color:var(--doux)}
+.etat b{display:block;font-size:24px;color:var(--texte)}
+.ok{color:var(--vert)!important}.ko{color:var(--rouge)!important}.peut{color:var(--ambre)!important}
+#entendu{min-height:64px;background:#0F1B2E;border:2px solid var(--trait);border-radius:16px;padding:12px 18px;font-size:28px;line-height:1.3}
+#journal{flex:1 1 0;min-height:0;overflow:auto;margin:0;background:#0F1B2E;border:2px solid var(--trait);border-radius:14px;padding:10px 14px;font-size:16px;line-height:1.4;color:var(--doux);white-space:pre-wrap}
+</style>
+</head>
+<body>
+<main>
+  <h1>Test des oreilles et de la voix de Léon</h1>
+  <div class="etats">
+    <div class="etat">Oreilles (navigateur)<b id="e-oreilles">pas testé</b></div>
+    <div class="etat">Voix (navigateur)<b id="e-voix">pas testé</b></div>
+    <div class="etat">Voix (Fully)<b id="e-fully">pas testé</b></div>
+  </div>
+  <div class="ligne">
+    <button id="b-parler" type="button">1. Parler</button>
+    <button id="b-voix" type="button">2. Voix du navigateur</button>
+    <button id="b-fully" type="button">3. Voix de Fully</button>
+  </div>
+  <div id="entendu">Appuie sur « 1. Parler », puis dis une phrase, par exemple « Léon, quel temps fait-il demain ? »</div>
+  <pre id="journal"></pre>
+</main>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var PHRASE = "Bonjour Corinne, je m'appelle Léon. Est-ce que tu m'entends bien ?";
+  function deux(x) { return (x < 10 ? '0' : '') + x; }
+  function log(m) { var d = new Date(), j = $('journal'); j.textContent = deux(d.getHours()) + ':' + deux(d.getMinutes()) + ':' + deux(d.getSeconds()) + '  ' + m + '\n' + j.textContent; }
+  function etat(id, texte, cls) { var e = $(id); e.textContent = texte; e.className = cls || ''; }
+
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var synth = window.speechSynthesis;
+  log('Navigateur : ' + navigator.userAgent);
+  log('Reconnaissance vocale : ' + (SR ? 'présente' : 'absente'));
+  log('Synthèse vocale du navigateur : ' + (synth ? 'présente' : 'absente'));
+  log('Interface de Fully : ' + (window.fully ? 'présente' : 'absente (à activer dans Fully : Advanced Web Settings > Enable JavaScript Interface)'));
+  if (!SR) etat('e-oreilles', 'absentes', 'ko');
+  if (!synth) etat('e-voix', 'absente', 'ko');
+  if (!window.fully) etat('e-fully', 'interface absente', 'peut');
+
+  function voixFr() {
+    if (!synth) return [];
+    return synth.getVoices().filter(function (v) { return /^fr/i.test(v.lang); });
+  }
+  if (synth) {
+    var lister = function () {
+      var t = synth.getVoices();
+      log('Voix installées : ' + t.length + ' dont françaises : ' + voixFr().map(function (v) { return v.name + ' (' + v.lang + ')'; }).join(', '));
+    };
+    lister();
+    try { synth.onvoiceschanged = lister; } catch (e) {}
+  }
+
+  /* 1. Oreilles */
+  var reco = null, aEntendu = false;
+  $('b-parler').addEventListener('click', function () {
+    if (!SR) { log('Pas de reconnaissance vocale dans ce navigateur.'); return; }
+    if (reco) { try { reco.stop(); } catch (e) {} return; }
+    aEntendu = false;
+    try { reco = new SR(); } catch (e) { log('Création impossible : ' + e.message); etat('e-oreilles', 'erreur', 'ko'); return; }
+    reco.lang = 'fr-FR'; reco.interimResults = true; reco.continuous = false; reco.maxAlternatives = 1;
+    reco.onstart = function () { log('Écoute démarrée'); etat('e-oreilles', 'écoute…', 'peut'); $('b-parler').textContent = 'Arrêter'; $('entendu').textContent = 'Parle maintenant…'; };
+    reco.onaudiostart = function () { log('Son reçu par le micro'); };
+    reco.onspeechstart = function () { log('Voix détectée'); };
+    reco.onresult = function (ev) {
+      var t = ''; for (var i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript;
+      $('entendu').textContent = t;
+      var fin = ev.results[ev.results.length - 1].isFinal;
+      if (fin) { aEntendu = true; log('Compris : « ' + t + ' »'); etat('e-oreilles', 'marchent', 'ok'); }
+    };
+    reco.onerror = function (ev) {
+      var code = ev.error || 'inconnue';
+      var exp = { 'network': 'pas de service de reconnaissance joignable', 'not-allowed': 'micro refusé', 'service-not-allowed': 'aucun service de reconnaissance sur la tablette', 'no-speech': 'rien entendu', 'audio-capture': 'micro indisponible', 'language-not-supported': 'français non pris en charge' }[code] || '';
+      log('ERREUR : ' + code + (exp ? ' (' + exp + ')' : ''));
+      if (code !== 'no-speech') etat('e-oreilles', 'ne marchent pas', 'ko');
+    };
+    reco.onend = function () {
+      log('Écoute terminée' + (aEntendu ? '' : ' sans résultat'));
+      if (!aEntendu && $('e-oreilles').className !== 'ko') etat('e-oreilles', 'rien compris', 'ko');
+      reco = null; $('b-parler').textContent = '1. Parler';
+    };
+    try { reco.start(); } catch (e) { log('Démarrage impossible : ' + e.message); etat('e-oreilles', 'erreur', 'ko'); reco = null; }
+  });
+
+  /* 2. Voix du navigateur */
+  $('b-voix').addEventListener('click', function () {
+    if (!synth) { log('Pas de synthèse vocale dans ce navigateur.'); return; }
+    try { synth.cancel(); } catch (e) {}
+    var u = new SpeechSynthesisUtterance(PHRASE);
+    u.lang = 'fr-FR';
+    var fr = voixFr(); if (fr.length) u.voice = fr[0];
+    var parti = false;
+    u.onstart = function () { parti = true; log('La voix du navigateur parle' + (u.voice ? ' (' + u.voice.name + ')' : '')); etat('e-voix', 'parle… l\'entends-tu ?', 'peut'); };
+    u.onend = function () { log('Voix du navigateur : fin'); if (parti) etat('e-voix', 'a parlé', 'ok'); };
+    u.onerror = function (ev) { log('ERREUR voix du navigateur : ' + (ev.error || 'inconnue')); etat('e-voix', 'ne marche pas', 'ko'); };
+    try { synth.speak(u); } catch (e) { log('Lecture impossible : ' + e.message); etat('e-voix', 'erreur', 'ko'); }
+    setTimeout(function () { if (!parti && $('e-voix').className !== 'ko') { log('La voix du navigateur n\'a pas démarré au bout de 5 s'); etat('e-voix', 'muette', 'ko'); } }, 5000);
+  });
+
+  /* 3. Voix de Fully (moteur de voix d'Android) */
+  $('b-fully').addEventListener('click', function () {
+    if (!window.fully) { log('Interface de Fully absente : active « Enable JavaScript Interface » dans Settings > Advanced Web Settings, puis recharge la page.'); etat('e-fully', 'interface absente', 'peut'); return; }
+    try {
+      if (typeof fully.getTtsEngines === 'function') log('Moteurs de voix Android : ' + fully.getTtsEngines());
+    } catch (e) {}
+    try {
+      if (typeof fully.textToSpeech !== 'function') { log('Fully ne propose pas textToSpeech dans cette version.'); etat('e-fully', 'indisponible', 'ko'); return; }
+      fully.textToSpeech(PHRASE, 'fr_FR');
+      log('Demande envoyée à Fully. Si tu n\'entends rien, Android n\'a pas de moteur de voix installé.');
+      etat('e-fully', 'l\'entends-tu ?', 'peut');
+    } catch (e) { log('ERREUR Fully : ' + e.message); etat('e-fully', 'erreur', 'ko'); }
+  });
+})();
+</script>
+</body>
+</html>
